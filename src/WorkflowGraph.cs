@@ -121,73 +121,77 @@ public class AgenticWorkflow<TState> where TState : class, new()
             throw new InvalidOperationException("Workflow requires an initial starting node.");
         }
 
-        // Initialize MAF WorkflowBuilder with starting executor
         var builder = new WorkflowBuilder(initialExecutor);
 
-        // Add Sequential Edges
         foreach (var (source, target) in _sequentialEdges)
         {
-            if (_executors.TryGetValue(source, out var srcEx) && _executors.TryGetValue(target, out var tgtEx))
-            {
-                builder.AddEdge(srcEx, tgtEx);
-            }
+            builder.AddEdge(
+                ResolveNode(source, "sequential edge source"),
+                ResolveNode(target, "sequential edge target"));
         }
 
-        // Add Parallel Fan-Out Edges
         foreach (var (source, targets) in _fanOutSplits)
         {
-            if (_executors.TryGetValue(source, out var srcEx))
-            {
-                var targetExecutors = targets
-                    .Where(_executors.ContainsKey)
-                    .Select(t => (ExecutorBinding)_executors[t])
-                    .ToList();
-
-                if (targetExecutors.Count > 0)
-                {
-                    builder.AddFanOutEdge(srcEx, targetExecutors);
-                }
-            }
+            builder.AddFanOutEdge(
+                ResolveNode(source, "parallel split source"),
+                ResolveBranches(targets, $"parallel split from '{source}'"));
         }
 
-        // Add Parallel Fan-In Barrier Edges
         foreach (var (sources, target) in _fanInJoins)
         {
-            if (_executors.TryGetValue(target, out var tgtEx))
-            {
-                var sourceExecutors = sources
-                    .Where(_executors.ContainsKey)
-                    .Select(s => (ExecutorBinding)_executors[s])
-                    .ToList();
-
-                if (sourceExecutors.Count > 0)
-                {
-                    builder.AddFanInBarrierEdge(sourceExecutors, tgtEx);
-                }
-            }
+            builder.AddFanInBarrierEdge(
+                ResolveBranches(sources, $"parallel join into '{target}'"),
+                ResolveNode(target, "parallel join target"));
         }
 
-        // Add Conditional Edges
         foreach (var (source, target, condition) in _conditionalEdges)
         {
-            if (_executors.TryGetValue(source, out var srcEx) && _executors.TryGetValue(target, out var tgtEx))
-            {
-                builder.AddEdge<TState>(srcEx, tgtEx, s => s != null && condition(s));
-            }
+            builder.AddEdge<TState>(
+                ResolveNode(source, "conditional edge source"),
+                ResolveNode(target, "conditional edge target"),
+                s => s != null && condition(s));
         }
 
-        // Configure Output Nodes
-        var outputExecutors = _terminalNodes
-            .Where(_executors.ContainsKey)
-            .Select(t => (ExecutorBinding)_executors[t])
-            .ToArray();
-
-        if (outputExecutors.Length > 0)
+        if (_terminalNodes.Count > 0)
         {
-            builder.WithOutputFrom(outputExecutors);
+            builder.WithOutputFrom(_terminalNodes
+                .Select(name => (ExecutorBinding)ResolveNode(name, "terminal node"))
+                .ToArray());
         }
 
         return builder.Build();
+    }
+
+    private FunctionExecutor<TState, TState> ResolveNode(string name, string role)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !_executors.TryGetValue(name, out var executor))
+        {
+            throw new InvalidOperationException($"Invalid {role}: node '{name}' is not registered.");
+        }
+
+        return executor;
+    }
+
+    private List<ExecutorBinding> ResolveBranches(string[] names, string edge)
+    {
+        if (names is null || names.Length == 0)
+        {
+            throw new InvalidOperationException($"Invalid {edge}: expected at least one branch.");
+        }
+
+        var seen = new HashSet<string>(_executors.Comparer);
+        var branches = new List<ExecutorBinding>(names.Length);
+        foreach (var name in names)
+        {
+            if (!seen.Add(name))
+            {
+                throw new InvalidOperationException($"Invalid {edge}: duplicate branch '{name}'.");
+            }
+
+            branches.Add((ExecutorBinding)ResolveNode(name, edge));
+        }
+
+        return branches;
     }
 
     /// <summary>

@@ -105,6 +105,8 @@ LoopAgent (MAF)
 
 ### Graph Engineering (`GraphParadigm/`)
 
+`BuildMafWorkflow()` validates node references when the graph is built. You can declare edges before registering nodes and create cycles. Unknown node names, empty parallel groups, and duplicate branches within a split or join throw an `InvalidOperationException`.
+
 A directed acyclic graph of single-responsibility agents wired through the shared `AgenticWorkflow<TState>` engine (built on MAF `WorkflowBuilder` + `InProcessExecution`).
 
 ```
