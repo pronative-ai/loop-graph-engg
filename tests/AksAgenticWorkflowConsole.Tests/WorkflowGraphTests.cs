@@ -127,6 +127,81 @@ public class WorkflowGraphTests
         Assert.Contains("End", intercepted);
     }
 
+    [Theory]
+    [InlineData("sequential", "Missing", "End")]
+    [InlineData("sequential", "Start", "Missing")]
+    [InlineData("conditional", "Missing", "End")]
+    [InlineData("conditional", "Start", "Missing")]
+    [InlineData("split", "Missing", "End")]
+    [InlineData("split", "Start", "Missing")]
+    [InlineData("join", "Missing", "End")]
+    [InlineData("join", "Start", "Missing")]
+    public void BuildMafWorkflow_RejectsUnknownEndpoints(string edge, string source, string target)
+    {
+        var workflow = new AgenticWorkflow<CodingProjectState>()
+            .AddInitialNode("Start", _ => Task.CompletedTask)
+            .AddNode("Branch", _ => Task.CompletedTask)
+            .AddTerminalNode("End")
+            .AddEdge("Start", "Branch")
+            .AddEdge("Branch", "End");
+
+        switch (edge)
+        {
+            case "sequential":
+                workflow.AddEdge(source, target);
+                break;
+            case "conditional":
+                workflow.AddConditionalEdge(source, target, _ => false);
+                break;
+            case "split":
+                workflow.AddParallelSplit(source, ["Branch", target]);
+                break;
+            case "join":
+                workflow.AddParallelJoin(["Branch", source], target);
+                break;
+        }
+
+        var error = Assert.Throws<InvalidOperationException>(() => workflow.BuildMafWorkflow());
+        Assert.Contains("Missing", error.Message);
+        Assert.Contains(edge, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("split", false)]
+    [InlineData("split", true)]
+    [InlineData("join", false)]
+    [InlineData("join", true)]
+    public void BuildMafWorkflow_RejectsEmptyOrRepeatedBranches(string edge, bool duplicate)
+    {
+        var workflow = new AgenticWorkflow<CodingProjectState>()
+            .AddInitialNode("Start", _ => Task.CompletedTask)
+            .AddTerminalNode("End")
+            .AddEdge("Start", "End");
+
+        if (edge == "split")
+            workflow.AddParallelSplit("Start", duplicate ? ["End", "End"] : []);
+        else
+            workflow.AddParallelJoin(duplicate ? ["Start", "Start"] : [], "End");
+
+        var error = Assert.Throws<InvalidOperationException>(() => workflow.BuildMafWorkflow());
+        Assert.Contains(edge, error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(duplicate ? "duplicate" : "at least one", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildMafWorkflow_AllowsForwardReferencesAndConditionalCycles()
+    {
+        var workflow = new AgenticWorkflow<CodingProjectState>()
+            .AddInitialNode("Start", _ => Task.CompletedTask)
+            .AddEdge("Start", "Review")
+            .AddConditionalEdge("Review", "Start", state => !state.IsApproved)
+            .AddConditionalEdge("Review", "End", state => state.IsApproved)
+            .AddNode("Review", _ => Task.CompletedTask)
+            .AddTerminalNode("End");
+
+        Assert.NotNull(workflow.BuildMafWorkflow());
+    }
+
     [Fact]
     public void BuildMafWorkflow_ProducesValidMafWorkflowInstance()
     {
